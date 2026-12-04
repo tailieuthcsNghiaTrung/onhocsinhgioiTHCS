@@ -17,7 +17,7 @@ RUN npm install --no-audit --no-fund
 COPY . .
 RUN npm run build
 
-# Keep the already-installed dependencies. npm prune was failing during Render's image build.
+# Keep installed dependencies; pruning caused a separate image-build failure.
 
 # ==============================================================================
 # Stage 2: Lightweight production runtime for Render Free (512MB RAM)
@@ -43,7 +43,7 @@ COPY --from=builder /app/src/data ./src/data
 COPY --from=builder /app/firebase-applet-config.json ./firebase-applet-config.json
 COPY --from=builder /app/tsconfig.json ./tsconfig.json
 
-# Preserve the existing SQLite judge cache included in the project
+# Preserve the SQLite database included with the project
 COPY --from=builder /app/data ./data
 
 # Render Free (512MB RAM) optimization settings
