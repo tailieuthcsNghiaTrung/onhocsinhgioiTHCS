@@ -12,13 +12,12 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 
 COPY package.json ./
-RUN npm install --legacy-peer-deps --no-audit --no-fund
+RUN npm install --no-audit --no-fund
 
 COPY . .
 RUN npm run build
 
-# Remove devDependencies (keeps tsx, express, better-sqlite3, etc.)
-RUN npm prune --omit=dev
+# Keep the already-installed dependencies. npm prune was failing during Render's image build.
 
 # ==============================================================================
 # Stage 2: Lightweight production runtime for Render Free (512MB RAM)
@@ -44,8 +43,8 @@ COPY --from=builder /app/src/data ./src/data
 COPY --from=builder /app/firebase-applet-config.json ./firebase-applet-config.json
 COPY --from=builder /app/tsconfig.json ./tsconfig.json
 
-# Ensure SQLite cache directory exists
-RUN mkdir -p /app/data
+# Preserve the existing SQLite judge cache included in the project
+COPY --from=builder /app/data ./data
 
 # Render Free (512MB RAM) optimization settings
 ENV NODE_ENV=production
