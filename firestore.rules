@@ -1,0 +1,401 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Pillar 1 / Global Safety Net: Default deny all
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Reusable Global Primitives ---
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedEmail() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isBootstrappedAdmin() {
+      return isVerifiedEmail() && request.auth.token.email == 'truongthcsnghiatrung2026@gmail.com';
+    }
+
+    function isAdmin() {
+      return isBootstrappedAdmin() ||
+        (isVerifiedEmail() && exists(/databases/$(database)/documents/admins/$(request.auth.uid)));
+    }
+
+    function isApprovedUser() {
+      return isAdmin() || (
+        isVerifiedEmail() &&
+        exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.status == 'approved'
+      );
+    }
+
+    // --- Validation Blueprints (Pillar 2: Anti-Update-Gap) ---
+    function isValidUserData(data) {
+      return data.keys().hasAll(['uid', 'email', 'fullName', 'className', 'schoolName', 'role', 'status', 'createdAt']) &&
+        data.keys().hasOnly(['uid', 'email', 'fullName', 'className', 'schoolName', 'role', 'status', 'createdAt']) &&
+        data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 && data.uid.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 160 &&
+        data.fullName is string && data.fullName.size() >= 1 && data.fullName.size() <= 100 &&
+        data.className is string && data.className.size() <= 40 &&
+        data.schoolName is string && data.schoolName.size() <= 120 &&
+        data.role in ['admin', 'student'] &&
+        data.status in ['pending', 'approved', 'rejected'] &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidPublicProfile(data) {
+      return data.keys().hasAll(['uid', 'fullName', 'className', 'schoolName', 'status', 'createdAt']) &&
+        data.keys().hasOnly(['uid', 'fullName', 'className', 'schoolName', 'status', 'createdAt']) &&
+        data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 && data.uid.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.fullName is string && data.fullName.size() >= 1 && data.fullName.size() <= 100 &&
+        data.className is string && data.className.size() <= 40 &&
+        data.schoolName is string && data.schoolName.size() <= 120 &&
+        data.status in ['pending', 'approved', 'rejected'] &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidAdminMarker(data) {
+      return data.keys().hasAll(['uid', 'grantedAt']) &&
+        data.keys().hasOnly(['uid', 'grantedAt']) &&
+        data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 && data.uid.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.grantedAt is timestamp;
+    }
+
+    function isValidTopic(data) {
+      return data.keys().hasAll(['slug', 'title', 'level', 'description', 'sortOrder', 'isActive']) &&
+        data.keys().hasOnly(['slug', 'title', 'level', 'description', 'sortOrder', 'isActive']) &&
+        data.slug is string && data.slug.size() >= 1 && data.slug.size() <= 80 && data.slug.matches('^[a-z0-9_\\-]+$') &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 120 &&
+        data.level in ['co_ban', 'trung_cap', 'nang_cao'] &&
+        data.description is string && data.description.size() <= 400 &&
+        data.sortOrder is number && data.sortOrder >= 0 && data.sortOrder <= 1000 &&
+        data.isActive is bool;
+    }
+
+    function isValidExam(data) {
+      return data.keys().hasAll(['title', 'sourceLabel', 'sourceUrl', 'year', 'gradeLevel', 'durationMinutes', 'totalPoints', 'description', 'isPublished', 'createdAt']) &&
+        data.keys().hasOnly(['title', 'sourceLabel', 'sourceUrl', 'year', 'gradeLevel', 'durationMinutes', 'totalPoints', 'description', 'isPublished', 'createdAt']) &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 180 &&
+        data.sourceLabel is string && data.sourceLabel.size() <= 160 &&
+        data.sourceUrl is string && data.sourceUrl.size() <= 500 &&
+        data.year is number && data.year >= 2000 && data.year <= 2100 &&
+        data.gradeLevel is string && data.gradeLevel.size() <= 80 &&
+        data.durationMinutes is number && data.durationMinutes >= 10 && data.durationMinutes <= 600 &&
+        data.totalPoints is number && data.totalPoints > 0 && data.totalPoints <= 1000 &&
+        data.description is string && data.description.size() <= 1000 &&
+        data.isPublished is bool &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidProblem(data) {
+      return data.keys().hasAll([
+          'themisCode', 'title', 'topicId', 'examId', 'difficulty', 'maxScore',
+          'timeLimitMs', 'memoryLimitMb', 'statement', 'inputFormat', 'outputFormat',
+          'constraintsText', 'sampleInput', 'sampleOutput', 'testCount', 'isPublished', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'themisCode', 'title', 'topicId', 'examId', 'difficulty', 'maxScore',
+          'timeLimitMs', 'memoryLimitMb', 'statement', 'inputFormat', 'outputFormat',
+          'constraintsText', 'sampleInput', 'sampleOutput', 'testCount', 'isPublished', 'createdAt'
+        ]) &&
+        data.themisCode is string && data.themisCode.size() >= 1 && data.themisCode.size() <= 24 && data.themisCode.matches('^[A-Z0-9_]+$') &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 180 &&
+        data.topicId is string && data.topicId.size() <= 128 &&
+        data.examId is string && data.examId.size() <= 128 &&
+        data.difficulty in ['co_ban', 'trung_cap', 'nang_cao'] &&
+        data.maxScore is number && data.maxScore > 0 && data.maxScore <= 1000 &&
+        data.timeLimitMs is number && data.timeLimitMs >= 100 && data.timeLimitMs <= 10000 &&
+        data.memoryLimitMb is number && data.memoryLimitMb >= 16 && data.memoryLimitMb <= 2048 &&
+        data.statement is string && data.statement.size() >= 1 && data.statement.size() <= 12000 &&
+        data.inputFormat is string && data.inputFormat.size() <= 2000 &&
+        data.outputFormat is string && data.outputFormat.size() <= 2000 &&
+        data.constraintsText is string && data.constraintsText.size() <= 2000 &&
+        data.sampleInput is string && data.sampleInput.size() <= 4000 &&
+        data.sampleOutput is string && data.sampleOutput.size() <= 4000 &&
+        data.testCount is number && data.testCount >= 0 && data.testCount <= 200 &&
+        data.isPublished is bool &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidSolution(data) {
+      return data.keys().hasAll(['solutionPython', 'solutionCpp', 'solutionExplanation', 'updatedAt']) &&
+        data.keys().hasOnly(['solutionPython', 'solutionCpp', 'solutionExplanation', 'updatedAt']) &&
+        data.solutionPython is string && data.solutionPython.size() <= 20000 &&
+        data.solutionCpp is string && data.solutionCpp.size() <= 20000 &&
+        data.solutionExplanation is string && data.solutionExplanation.size() <= 6000 &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidUnlock(data, problemId, userId) {
+      return data.keys().hasAll(['userId', 'problemId', 'submissionId', 'unlockedAt']) &&
+        data.keys().hasOnly(['userId', 'problemId', 'submissionId', 'unlockedAt']) &&
+        data.userId is string && data.userId == userId && data.userId == request.auth.uid &&
+        data.problemId is string && data.problemId == problemId &&
+        data.submissionId is string && data.submissionId.size() >= 1 && data.submissionId.size() <= 128 && data.submissionId.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.unlockedAt == request.time;
+    }
+
+    function isValidTestCase(data) {
+      return data.keys().hasAll(['orderIndex', 'inputData', 'expectedOutput', 'isSample', 'weight']) &&
+        data.keys().hasOnly(['orderIndex', 'inputData', 'expectedOutput', 'isSample', 'weight']) &&
+        data.orderIndex is number && data.orderIndex >= 1 && data.orderIndex <= 500 &&
+        data.inputData is string && data.inputData.size() <= 80000 &&
+        data.expectedOutput is string && data.expectedOutput.size() <= 80000 &&
+        data.isSample is bool &&
+        data.weight is number && data.weight > 0 && data.weight <= 100;
+    }
+
+    function isValidSubmission(data) {
+      return data.keys().hasAll([
+          'userId', 'studentName', 'className', 'problemId', 'problemTitle', 'themisCode',
+          'topicId', 'examId', 'language', 'code', 'verdict', 'score', 'maxScore',
+          'passedTests', 'totalTests', 'maxTimeMs', 'compileError', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'userId', 'studentName', 'className', 'problemId', 'problemTitle', 'themisCode',
+          'topicId', 'examId', 'language', 'code', 'verdict', 'score', 'maxScore',
+          'passedTests', 'totalTests', 'maxTimeMs', 'compileError', 'createdAt'
+        ]) &&
+        data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 && data.userId.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.studentName is string && data.studentName.size() >= 1 && data.studentName.size() <= 100 &&
+        data.className is string && data.className.size() <= 40 &&
+        data.problemId is string && data.problemId.size() >= 1 && data.problemId.size() <= 128 && data.problemId.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.problemTitle is string && data.problemTitle.size() >= 1 && data.problemTitle.size() <= 180 &&
+        data.themisCode is string && data.themisCode.size() >= 1 && data.themisCode.size() <= 24 && data.themisCode.matches('^[A-Z0-9_]+$') &&
+        data.topicId is string && data.topicId.size() <= 128 &&
+        data.examId is string && data.examId.size() <= 128 &&
+        data.language in ['python', 'cpp', 'themis_import'] &&
+        data.code is string && data.code.size() <= 65000 &&
+        data.verdict in ['AC', 'PARTIAL', 'WA', 'TLE', 'RE', 'CE'] &&
+        data.score is number && data.score >= 0 && data.score <= data.maxScore &&
+        data.maxScore is number && data.maxScore > 0 && data.maxScore <= 1000 &&
+        data.passedTests is number && data.passedTests >= 0 && data.passedTests <= data.totalTests &&
+        data.totalTests is number && data.totalTests >= 0 && data.totalTests <= 500 &&
+        data.maxTimeMs is number && data.maxTimeMs >= 0 && data.maxTimeMs <= 60000 &&
+        data.compileError is string && data.compileError.size() <= 2500 &&
+        data.createdAt == request.time;
+    }
+
+    function isValidLeaderboardEntry(data) {
+      return data.keys().hasAll([
+          'userId', 'studentName', 'className', 'schoolName', 'problemId', 'themisCode',
+          'topicId', 'examId', 'bestScore', 'maxScore', 'bestTimeMs', 'language', 'verdict', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'userId', 'studentName', 'className', 'schoolName', 'problemId', 'themisCode',
+          'topicId', 'examId', 'bestScore', 'maxScore', 'bestTimeMs', 'language', 'verdict', 'updatedAt'
+        ]) &&
+        data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 && data.userId.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.studentName is string && data.studentName.size() >= 1 && data.studentName.size() <= 100 &&
+        data.className is string && data.className.size() <= 40 &&
+        data.schoolName is string && data.schoolName.size() <= 120 &&
+        data.problemId is string && data.problemId.size() >= 1 && data.problemId.size() <= 128 && data.problemId.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.themisCode is string && data.themisCode.size() >= 1 && data.themisCode.size() <= 24 && data.themisCode.matches('^[A-Z0-9_]+$') &&
+        data.topicId is string && data.topicId.size() <= 128 &&
+        data.examId is string && data.examId.size() <= 128 &&
+        data.bestScore is number && data.bestScore >= 0 && data.bestScore <= data.maxScore &&
+        data.maxScore is number && data.maxScore > 0 && data.maxScore <= 1000 &&
+        data.bestTimeMs is number && data.bestTimeMs >= 0 && data.bestTimeMs <= 60000 &&
+        data.language in ['python', 'cpp', 'themis_import'] &&
+        data.verdict in ['AC', 'PARTIAL', 'WA', 'TLE', 'RE', 'CE'] &&
+        data.updatedAt == request.time;
+    }
+
+    // --- Collection Rules ---
+
+    // 1. Private Users (PII Isolation: email strictly restricted to owner or admin)
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isVerifiedEmail() && isValidId(userId) && isOwner(userId) &&
+        isValidUserData(incoming()) &&
+        incoming().uid == request.auth.uid &&
+        incoming().email == request.auth.token.email &&
+        incoming().createdAt == request.time && (
+          (incoming().role == 'student' && incoming().status == 'pending') ||
+          (isBootstrappedAdmin() && incoming().role == 'admin' && incoming().status == 'approved')
+        );
+      allow update: if isVerifiedEmail() && isValidId(userId) && isValidUserData(incoming()) &&
+        incoming().uid == existing().uid &&
+        incoming().email == existing().email &&
+        incoming().createdAt == existing().createdAt && (
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'role', 'fullName', 'className', 'schoolName'])) ||
+          (isOwner(userId) && incoming().role == existing().role && incoming().status == existing().status &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'className', 'schoolName']))
+        );
+      allow delete: if isAdmin() && isValidId(userId);
+    }
+
+    // 2. Public Profiles (Non-PII display data)
+    match /publicProfiles/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && (isOwner(userId) || isAdmin() || resource.data.status == 'approved');
+      allow list: if isSignedIn() && (resource.data.status == 'approved' || isAdmin());
+      allow create: if isVerifiedEmail() && isValidId(userId) && isOwner(userId) &&
+        isValidPublicProfile(incoming()) &&
+        incoming().uid == request.auth.uid &&
+        incoming().createdAt == request.time && (
+          incoming().status == 'pending' ||
+          (isBootstrappedAdmin() && incoming().status == 'approved')
+        );
+      allow update: if isVerifiedEmail() && isValidId(userId) && isValidPublicProfile(incoming()) &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt && (
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'fullName', 'className', 'schoolName'])) ||
+          (isOwner(userId) && incoming().status == existing().status &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'className', 'schoolName']))
+        );
+      allow delete: if isAdmin() && isValidId(userId);
+    }
+
+    // 3. Admin Directory
+    match /admins/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isAdmin() && isValidId(userId) && isValidAdminMarker(incoming()) && incoming().uid == userId && incoming().grantedAt == request.time;
+      allow delete: if isBootstrappedAdmin() && isValidId(userId);
+    }
+
+    // 4. Curriculum Topics
+    match /topics/{topicId} {
+      allow get: if isSignedIn() && isValidId(topicId) && (isAdmin() || (isApprovedUser() && resource.data.isActive == true));
+      allow list: if isSignedIn() && (resource.data.isActive == true || isAdmin());
+      allow create: if isAdmin() && isValidId(topicId) && isValidTopic(incoming());
+      allow update: if isAdmin() && isValidId(topicId) && isValidTopic(incoming()) &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['slug', 'title', 'level', 'description', 'sortOrder', 'isActive']);
+      allow delete: if isAdmin() && isValidId(topicId);
+    }
+
+    // 5. THCS Olympiad Exam Bank
+    match /exams/{examId} {
+      allow get: if isSignedIn() && isValidId(examId) && (isAdmin() || (isApprovedUser() && resource.data.isPublished == true));
+      allow list: if isSignedIn() && (resource.data.isPublished == true || isAdmin());
+      allow create: if isAdmin() && isValidId(examId) && isValidExam(incoming()) && incoming().createdAt == request.time;
+      allow update: if isAdmin() && isValidId(examId) && isValidExam(incoming()) &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['title', 'sourceLabel', 'sourceUrl', 'year', 'gradeLevel', 'durationMinutes', 'totalPoints', 'description', 'isPublished']);
+      allow delete: if isAdmin() && isValidId(examId);
+    }
+
+    // 6. Problems & Gated Subcollections
+    match /problems/{problemId} {
+      allow get: if isSignedIn() && isValidId(problemId) && (isAdmin() || (isApprovedUser() && resource.data.isPublished == true));
+      allow list: if isSignedIn() && (resource.data.isPublished == true || isAdmin());
+      allow create: if isAdmin() && isValidId(problemId) && isValidProblem(incoming()) && incoming().createdAt == request.time;
+      allow update: if isAdmin() && isValidId(problemId) && isValidProblem(incoming()) &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'themisCode', 'title', 'topicId', 'examId', 'difficulty', 'maxScore',
+          'timeLimitMs', 'memoryLimitMb', 'statement', 'inputFormat', 'outputFormat',
+          'constraintsText', 'sampleInput', 'sampleOutput', 'testCount', 'isPublished'
+        ]);
+      allow delete: if isAdmin() && isValidId(problemId);
+
+      // 6a. Gated Reference Solution: strictly locked until student submits (Master Gate + Unlock Check)
+      match /solution/{docId} {
+        allow get: if isSignedIn() && isValidId(problemId) && docId == 'ref' && (
+          isAdmin() ||
+          (isApprovedUser() &&
+            exists(/databases/$(database)/documents/problems/$(problemId)) &&
+            exists(/databases/$(database)/documents/problems/$(problemId)/unlocks/$(request.auth.uid)))
+        );
+        allow create: if isAdmin() && isValidId(problemId) && docId == 'ref' &&
+          isValidSolution(incoming()) && incoming().updatedAt == request.time &&
+          exists(/databases/$(database)/documents/problems/$(problemId));
+        allow update: if isAdmin() && isValidId(problemId) && docId == 'ref' &&
+          isValidSolution(incoming()) && incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['solutionPython', 'solutionCpp', 'solutionExplanation', 'updatedAt']);
+        allow delete: if isAdmin() && isValidId(problemId) && docId == 'ref';
+      }
+
+      // 6b. Submission Unlock Proof (Pillar 7 Atomicity Guarantee + Cross-Problem Guard via getAfter)
+      match /unlocks/{userId} {
+        allow get: if isSignedIn() && isValidId(problemId) && isValidId(userId) && (isOwner(userId) || isAdmin());
+        allow create: if isVerifiedEmail() && isValidId(problemId) && isValidId(userId) &&
+          isValidUnlock(incoming(), problemId, userId) &&
+          isApprovedUser() &&
+          exists(/databases/$(database)/documents/problems/$(problemId)) &&
+          getAfter(/databases/$(database)/documents/submissions/$(incoming().submissionId)).data.userId == request.auth.uid &&
+          getAfter(/databases/$(database)/documents/submissions/$(incoming().submissionId)).data.problemId == problemId;
+        allow update: if isVerifiedEmail() && isValidId(problemId) && isValidId(userId) &&
+          isValidUnlock(incoming(), problemId, userId) &&
+          incoming().userId == existing().userId &&
+          incoming().problemId == existing().problemId &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['submissionId', 'unlockedAt']) &&
+          isApprovedUser() &&
+          getAfter(/databases/$(database)/documents/submissions/$(incoming().submissionId)).data.userId == request.auth.uid &&
+          getAfter(/databases/$(database)/documents/submissions/$(incoming().submissionId)).data.problemId == problemId;
+        allow delete: if isAdmin() && isValidId(problemId) && isValidId(userId);
+      }
+
+      // 6c. Hidden Themis Test Cases (Admin-only)
+      match /tests/{testId} {
+        allow get: if isAdmin() && isValidId(problemId) && isValidId(testId);
+        allow list: if isAdmin() && isValidId(problemId);
+        allow create: if isAdmin() && isValidId(problemId) && isValidId(testId) &&
+          isValidTestCase(incoming()) &&
+          exists(/databases/$(database)/documents/problems/$(problemId));
+        allow update: if isAdmin() && isValidId(problemId) && isValidId(testId) &&
+          isValidTestCase(incoming()) &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['orderIndex', 'inputData', 'expectedOutput', 'isSample', 'weight']);
+        allow delete: if isAdmin() && isValidId(problemId) && isValidId(testId);
+      }
+    }
+
+    // 7. Student Submissions
+    match /submissions/{submissionId} {
+      allow get: if isSignedIn() && isValidId(submissionId) && (resource.data.userId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || isAdmin());
+      allow create: if isVerifiedEmail() && isValidId(submissionId) &&
+        isValidSubmission(incoming()) &&
+        exists(/databases/$(database)/documents/problems/$(incoming().problemId)) && (
+          isAdmin() ||
+          (isApprovedUser() && incoming().userId == request.auth.uid && incoming().language != 'themis_import')
+        );
+      allow delete: if isAdmin() && isValidId(submissionId);
+    }
+
+    // 8. Leaderboard Best-Score Entries (Non-PII)
+    match /leaderboardEntries/{entryId} {
+      allow get: if isSignedIn() && isValidId(entryId);
+      allow list: if isSignedIn() && resource.data.maxScore > 0;
+      allow create: if isVerifiedEmail() && isValidId(entryId) &&
+        isValidLeaderboardEntry(incoming()) &&
+        exists(/databases/$(database)/documents/problems/$(incoming().problemId)) && (
+          isAdmin() ||
+          (isApprovedUser() && incoming().userId == request.auth.uid && entryId == request.auth.uid + '_' + incoming().problemId && incoming().language != 'themis_import')
+        );
+      allow update: if isVerifiedEmail() && isValidId(entryId) &&
+        isValidLeaderboardEntry(incoming()) &&
+        incoming().userId == existing().userId &&
+        incoming().problemId == existing().problemId &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'studentName', 'className', 'schoolName', 'themisCode', 'topicId', 'examId',
+          'bestScore', 'maxScore', 'bestTimeMs', 'language', 'verdict', 'updatedAt'
+        ]) && (
+          isAdmin() ||
+          (isApprovedUser() && incoming().userId == request.auth.uid && entryId == request.auth.uid + '_' + incoming().problemId && incoming().language != 'themis_import')
+        );
+      allow delete: if isAdmin() && isValidId(entryId);
+    }
+  }
+}

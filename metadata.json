@@ -1,0 +1,6 @@
+{
+  "name": "HSG Tin THCS",
+  "description": "Nền tảng ôn luyện và chấm bài tự động Học sinh giỏi Tin học THCS với Python và C++, tích hợp chuẩn Themis, kho đề thi từ Word/Web và bảng xếp hạng.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

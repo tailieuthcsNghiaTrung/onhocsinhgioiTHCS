@@ -1,0 +1,232 @@
+{
+  "entities": {
+    "UserPrivate": {
+      "title": "UserPrivate",
+      "description": "Private user account record including email PII and approval status",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "format": "email", "maxLength": 160 },
+        "fullName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "className": { "type": "string", "maxLength": 40 },
+        "schoolName": { "type": "string", "maxLength": 120 },
+        "role": { "type": "string", "enum": ["admin", "student"], "maxLength": 16 },
+        "status": { "type": "string", "enum": ["pending", "approved", "rejected"], "maxLength": 16 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "fullName", "className", "schoolName", "role", "status", "createdAt"]
+    },
+    "PublicProfile": {
+      "title": "PublicProfile",
+      "description": "Non-PII student display profile used in leaderboards",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "fullName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "className": { "type": "string", "maxLength": 40 },
+        "schoolName": { "type": "string", "maxLength": 120 },
+        "status": { "type": "string", "enum": ["pending", "approved", "rejected"], "maxLength": 16 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "fullName", "className", "schoolName", "status", "createdAt"]
+    },
+    "AdminMarker": {
+      "title": "AdminMarker",
+      "description": "Trusted admin role marker document keyed by admin UID",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "grantedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "grantedAt"]
+    },
+    "Topic": {
+      "title": "Topic",
+      "description": "Curriculum topic from basic to advanced",
+      "type": "object",
+      "properties": {
+        "slug": { "type": "string", "minLength": 1, "maxLength": 80, "pattern": "^[a-z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "level": { "type": "string", "enum": ["co_ban", "trung_cap", "nang_cao"], "maxLength": 20 },
+        "description": { "type": "string", "maxLength": 400 },
+        "sortOrder": { "type": "number" },
+        "isActive": { "type": "boolean" }
+      },
+      "required": ["slug", "title", "level", "description", "sortOrder", "isActive"]
+    },
+    "Exam": {
+      "title": "Exam",
+      "description": "THCS Informatics Olympiad exam in the Exam Bank",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "minLength": 1, "maxLength": 180 },
+        "sourceLabel": { "type": "string", "maxLength": 160 },
+        "sourceUrl": { "type": "string", "maxLength": 500 },
+        "year": { "type": "number" },
+        "gradeLevel": { "type": "string", "maxLength": 80 },
+        "durationMinutes": { "type": "number" },
+        "totalPoints": { "type": "number" },
+        "description": { "type": "string", "maxLength": 1000 },
+        "isPublished": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "sourceLabel", "sourceUrl", "year", "gradeLevel", "durationMinutes", "totalPoints", "description", "isPublished", "createdAt"]
+    },
+    "Problem": {
+      "title": "Problem",
+      "description": "Informatics Olympiad problem statement without locked reference solution or hidden tests",
+      "type": "object",
+      "properties": {
+        "themisCode": { "type": "string", "minLength": 1, "maxLength": 24, "pattern": "^[A-Z0-9_]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 180 },
+        "topicId": { "type": "string", "maxLength": 128 },
+        "examId": { "type": "string", "maxLength": 128 },
+        "difficulty": { "type": "string", "enum": ["co_ban", "trung_cap", "nang_cao"], "maxLength": 20 },
+        "maxScore": { "type": "number" },
+        "timeLimitMs": { "type": "number" },
+        "memoryLimitMb": { "type": "number" },
+        "statement": { "type": "string", "minLength": 1, "maxLength": 12000 },
+        "inputFormat": { "type": "string", "maxLength": 2000 },
+        "outputFormat": { "type": "string", "maxLength": 2000 },
+        "constraintsText": { "type": "string", "maxLength": 2000 },
+        "sampleInput": { "type": "string", "maxLength": 4000 },
+        "sampleOutput": { "type": "string", "maxLength": 4000 },
+        "testCount": { "type": "number" },
+        "isPublished": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["themisCode", "title", "topicId", "examId", "difficulty", "maxScore", "timeLimitMs", "memoryLimitMb", "statement", "inputFormat", "outputFormat", "constraintsText", "sampleInput", "sampleOutput", "testCount", "isPublished", "createdAt"]
+    },
+    "ProblemSolution": {
+      "title": "ProblemSolution",
+      "description": "Gated optimal Python and C++ reference solution unlocked only after submitting",
+      "type": "object",
+      "properties": {
+        "solutionPython": { "type": "string", "maxLength": 20000 },
+        "solutionCpp": { "type": "string", "maxLength": 20000 },
+        "solutionExplanation": { "type": "string", "maxLength": 6000 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["solutionPython", "solutionCpp", "solutionExplanation", "updatedAt"]
+    },
+    "ProblemUnlock": {
+      "title": "ProblemUnlock",
+      "description": "Per-student proof of submission unlocking the reference solution for a problem",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "problemId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "submissionId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "unlockedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "problemId", "submissionId", "unlockedAt"]
+    },
+    "ProblemTestCase": {
+      "title": "ProblemTestCase",
+      "description": "Themis test case input and expected output managed by Admin",
+      "type": "object",
+      "properties": {
+        "orderIndex": { "type": "number" },
+        "inputData": { "type": "string", "maxLength": 80000 },
+        "expectedOutput": { "type": "string", "maxLength": 80000 },
+        "isSample": { "type": "boolean" },
+        "weight": { "type": "number" }
+      },
+      "required": ["orderIndex", "inputData", "expectedOutput", "isSample", "weight"]
+    },
+    "Submission": {
+      "title": "Submission",
+      "description": "Graded Python or C++ student submission record",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "studentName": { "type": "string", "maxLength": 100 },
+        "className": { "type": "string", "maxLength": 40 },
+        "problemId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "problemTitle": { "type": "string", "maxLength": 180 },
+        "themisCode": { "type": "string", "maxLength": 24, "pattern": "^[A-Z0-9_]+$" },
+        "topicId": { "type": "string", "maxLength": 128 },
+        "examId": { "type": "string", "maxLength": 128 },
+        "language": { "type": "string", "enum": ["python", "cpp", "themis_import"], "maxLength": 20 },
+        "code": { "type": "string", "maxLength": 65000 },
+        "verdict": { "type": "string", "enum": ["AC", "PARTIAL", "WA", "TLE", "RE", "CE"], "maxLength": 16 },
+        "score": { "type": "number" },
+        "maxScore": { "type": "number" },
+        "passedTests": { "type": "number" },
+        "totalTests": { "type": "number" },
+        "maxTimeMs": { "type": "number" },
+        "compileError": { "type": "string", "maxLength": 2500 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "studentName", "className", "problemId", "problemTitle", "themisCode", "topicId", "examId", "language", "code", "verdict", "score", "maxScore", "passedTests", "totalTests", "maxTimeMs", "compileError", "createdAt"]
+    },
+    "LeaderboardEntry": {
+      "title": "LeaderboardEntry",
+      "description": "Best score record per student and problem for topic and exam rankings",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "studentName": { "type": "string", "maxLength": 100 },
+        "className": { "type": "string", "maxLength": 40 },
+        "schoolName": { "type": "string", "maxLength": 120 },
+        "problemId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "themisCode": { "type": "string", "maxLength": 24, "pattern": "^[A-Z0-9_]+$" },
+        "topicId": { "type": "string", "maxLength": 128 },
+        "examId": { "type": "string", "maxLength": 128 },
+        "bestScore": { "type": "number" },
+        "maxScore": { "type": "number" },
+        "bestTimeMs": { "type": "number" },
+        "language": { "type": "string", "enum": ["python", "cpp", "themis_import"], "maxLength": 20 },
+        "verdict": { "type": "string", "enum": ["AC", "PARTIAL", "WA", "TLE", "RE", "CE"], "maxLength": 16 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "studentName", "className", "schoolName", "problemId", "themisCode", "topicId", "examId", "bestScore", "maxScore", "bestTimeMs", "language", "verdict", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserPrivate" },
+      "description": "Private user profile with PII email and approval status"
+    },
+    "/publicProfiles/{userId}": {
+      "schema": { "$ref": "#/entities/PublicProfile" },
+      "description": "Public non-PII student display data for rankings"
+    },
+    "/admins/{userId}": {
+      "schema": { "$ref": "#/entities/AdminMarker" },
+      "description": "Admin role directory"
+    },
+    "/topics/{topicId}": {
+      "schema": { "$ref": "#/entities/Topic" },
+      "description": "Progressive learning topics"
+    },
+    "/exams/{examId}": {
+      "schema": { "$ref": "#/entities/Exam" },
+      "description": "THCS Olympiad exam bank"
+    },
+    "/problems/{problemId}": {
+      "schema": { "$ref": "#/entities/Problem" },
+      "description": "Published coding problems without solutions or hidden tests"
+    },
+    "/problems/{problemId}/solution/{docId}": {
+      "schema": { "$ref": "#/entities/ProblemSolution" },
+      "description": "Gated reference Python & C++ solutions locked until student submits"
+    },
+    "/problems/{problemId}/unlocks/{userId}": {
+      "schema": { "$ref": "#/entities/ProblemUnlock" },
+      "description": "Atomic submission proof unlocking solution access"
+    },
+    "/problems/{problemId}/tests/{testId}": {
+      "schema": { "$ref": "#/entities/ProblemTestCase" },
+      "description": "Admin-managed Themis test cases"
+    },
+    "/submissions/{submissionId}": {
+      "schema": { "$ref": "#/entities/Submission" },
+      "description": "Student code submissions and verdicts"
+    },
+    "/leaderboardEntries/{entryId}": {
+      "schema": { "$ref": "#/entities/LeaderboardEntry" },
+      "description": "Best score per student and problem for topic/exam rankings"
+    }
+  }
+}
