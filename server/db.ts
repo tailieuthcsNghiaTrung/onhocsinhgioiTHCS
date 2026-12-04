@@ -10,6 +10,10 @@ if (!fs.existsSync(dataDir)) {
 const dbPath = path.join(dataDir, 'themis_judge_cache.db');
 export const judgeDb = new Database(dbPath);
 judgeDb.pragma('journal_mode = WAL');
+judgeDb.pragma('cache_size = -2000'); // ~2 MB RAM cap for SQLite cache
+judgeDb.pragma('temp_store = FILE');
+judgeDb.pragma('mmap_size = 0');
+judgeDb.pragma('wal_autocheckpoint = 100');
 
 judgeDb.exec(`
   CREATE TABLE IF NOT EXISTS problem_test_cache (

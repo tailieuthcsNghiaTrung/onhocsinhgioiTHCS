@@ -1,0 +1,22 @@
+services:
+  - type: web
+    name: hsg-tin-thcs
+    runtime: docker
+    plan: free
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: NODE_OPTIONS
+        value: --max-old-space-size=256
+      - key: JUDGE_CPP_OPT
+        value: -O1
+      - key: JUDGE_MEM_LIMIT_MB
+        value: "192"
+      - key: JUDGE_PY_MEM_LIMIT_MB
+        value: "256"
+      - key: JUDGE_COMPILE_TIMEOUT_MS
+        value: "10000"
+      - key: GEMINI_API_KEY
+        sync: false

@@ -3,7 +3,6 @@ import express from 'express';
 import path from 'path';
 import multer from 'multer';
 import mammoth from 'mammoth';
-import { createServer as createViteServer } from 'vite';
 import { SEED_PROBLEMS } from './src/data/seedCatalog.ts';
 import {
   getProblemTestCache,
@@ -12,6 +11,7 @@ import {
 } from './server/db.ts';
 import {
   buildThemisContestantsZip,
+  getJudgeQueueStats,
   buildThemisTestZip,
   computeReferenceOutputs,
   parseThemisTestZip,
@@ -58,7 +58,7 @@ async function startServer() {
   app.use(express.json({ limit: '5mb' }));
 
   app.get('/api/health', (_req, res) => {
-    res.json({ ok: true, compilers: ['python3', 'g++17'] });
+    res.json({ ok: true, compilers: ['python3', 'g++17'], queue: getJudgeQueueStats() });
   });
 
   // 1. Real Themis-compatible Python 3 & C++ 17 Judge
@@ -519,6 +519,7 @@ async function startServer() {
 
   // Mount Vite dev middleware in development or static dist/ in production
   if (process.env.NODE_ENV !== 'production') {
+    const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: { middlewareMode: true },
       appType: 'spa',

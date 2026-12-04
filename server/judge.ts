@@ -34,6 +34,45 @@ export interface JudgeResult {
   details: TestRunResult[];
 }
 
+// ============================================================================
+// Low-RAM Concurrency Queue (Concurrency = 1 for Render Free 512MB RAM)
+// ============================================================================
+const MAX_QUEUE_SIZE = Number(process.env.JUDGE_MAX_QUEUE) || 20;
+const CPP_OPT_FLAG = process.env.JUDGE_CPP_OPT || '-O1';
+const CPP_COMPILE_TIMEOUT_MS = Number(process.env.JUDGE_COMPILE_TIMEOUT_MS) || 10000;
+const MEM_LIMIT_CPP_MB = Number(process.env.JUDGE_MEM_LIMIT_MB) || 192;
+const MEM_LIMIT_PY_MB = Number(process.env.JUDGE_PY_MEM_LIMIT_MB) || 256;
+const MAX_OUTPUT_BYTES = 1024 * 1024; // 1 MB cap for stdout/stderr/.OUT
+
+let queueTail: Promise<unknown> = Promise.resolve();
+let queuedCount = 0;
+
+export function getJudgeQueueStats() {
+  return { queued: queuedCount, maxQueue: MAX_QUEUE_SIZE };
+}
+
+function enqueueJudgeTask<T>(task: () => Promise<T>): Promise<T> {
+  if (queuedCount >= MAX_QUEUE_SIZE) {
+    return Promise.reject(
+      new Error('Hệ thống chấm bài đang bận (nhiều học sinh nộp cùng lúc). Vui lòng thử lại sau vài giây.')
+    );
+  }
+  queuedCount++;
+  const next = queueTail.then(
+    () => task(),
+    () => task()
+  );
+  queueTail = next.then(
+    () => {
+      queuedCount = Math.max(0, queuedCount - 1);
+    },
+    () => {
+      queuedCount = Math.max(0, queuedCount - 1);
+    }
+  );
+  return next;
+}
+
 export function sanitizeThemisCode(code: string): string {
   const cleaned = code
     .toUpperCase()
@@ -87,6 +126,29 @@ function safeJoinInside(baseDir: string, ...segments: string[]): string {
   return resolved;
 }
 
+function readFileCapped(filePath: string, maxBytes = MAX_OUTPUT_BYTES): string {
+  let fd: number | null = null;
+  try {
+    fd = fs.openSync(filePath, 'r');
+    const stat = fs.fstatSync(fd);
+    const bytesToRead = Math.min(stat.size, maxBytes);
+    if (bytesToRead <= 0) return '';
+    const buf = Buffer.allocUnsafe(bytesToRead);
+    const bytesRead = fs.readSync(fd, buf, 0, bytesToRead, 0);
+    return buf.subarray(0, bytesRead).toString('utf8');
+  } catch {
+    return '';
+  } finally {
+    if (fd !== null) {
+      try {
+        fs.closeSync(fd);
+      } catch {
+        // ignore close error
+      }
+    }
+  }
+}
+
 interface ExecResult {
   stdout: string;
   stderr: string;
@@ -95,12 +157,31 @@ interface ExecResult {
   timeMs: number;
 }
 
+interface RunProcessOptions {
+  memLimitMb?: number;
+  maxTimeoutMs?: number;
+}
+
+function killProcessTree(pid: number | undefined, detached: boolean) {
+  if (!pid) return;
+  try {
+    if (detached && process.platform !== 'win32') {
+      process.kill(-pid, 'SIGKILL');
+    } else {
+      process.kill(pid, 'SIGKILL');
+    }
+  } catch {
+    // Process already exited
+  }
+}
+
 function runProcess(
   command: string,
   args: string[],
   cwd: string,
   stdinData: string,
-  timeoutMs: number
+  timeoutMs: number,
+  options: RunProcessOptions = {}
 ): Promise<ExecResult> {
   return new Promise((resolve) => {
     const start = Date.now();
@@ -113,14 +194,33 @@ function runProcess(
       PYTHONUNBUFFERED: '1',
     };
 
-    const child = spawn(command, args, {
+    const isLinux = process.platform === 'linux';
+    let spawnCmd = command;
+    let spawnArgs = args;
+
+    // On Linux (Render Docker), apply ulimit for virtual memory & max file size (2MB) safely via positional args
+    if (isLinux && options.memLimitMb && options.memLimitMb > 0) {
+      const memKb = Math.round(options.memLimitMb * 1024);
+      spawnCmd = '/bin/sh';
+      spawnArgs = [
+        '-c',
+        'ulimit -v "$1" 2>/dev/null; ulimit -f 4096 2>/dev/null; shift; exec "$@"',
+        '--',
+        String(memKb),
+        command,
+        ...args,
+      ];
+    }
+
+    const detached = process.platform !== 'win32';
+    const child = spawn(spawnCmd, spawnArgs, {
       cwd,
       env: cleanEnv,
       shell: false,
+      detached,
       stdio: ['pipe', 'pipe', 'pipe'],
     });
 
-    const MAX_BYTES = 2 * 1024 * 1024;
     let stdoutBytes = 0;
     let stderrBytes = 0;
     const stdoutChunks: Buffer[] = [];
@@ -128,24 +228,31 @@ function runProcess(
     let timedOut = false;
     let finished = false;
 
+    const maxBound = options.maxTimeoutMs ?? 6000;
+    const boundedTimeout = Math.min(Math.max(timeoutMs, 200), maxBound);
+
     const timer = setTimeout(() => {
       if (!finished) {
         timedOut = true;
-        child.kill('SIGKILL');
+        killProcessTree(child.pid, detached);
       }
-    }, Math.min(Math.max(timeoutMs, 200), 6000));
+    }, boundedTimeout);
 
     child.stdout.on('data', (chunk: Buffer) => {
-      if (stdoutBytes < MAX_BYTES) {
-        stdoutChunks.push(chunk);
-        stdoutBytes += chunk.length;
+      if (stdoutBytes < MAX_OUTPUT_BYTES) {
+        const remaining = MAX_OUTPUT_BYTES - stdoutBytes;
+        const slice = chunk.length > remaining ? chunk.subarray(0, remaining) : chunk;
+        stdoutChunks.push(slice);
+        stdoutBytes += slice.length;
       }
     });
 
     child.stderr.on('data', (chunk: Buffer) => {
-      if (stderrBytes < MAX_BYTES) {
-        stderrChunks.push(chunk);
-        stderrBytes += chunk.length;
+      if (stderrBytes < MAX_OUTPUT_BYTES) {
+        const remaining = MAX_OUTPUT_BYTES - stderrBytes;
+        const slice = chunk.length > remaining ? chunk.subarray(0, remaining) : chunk;
+        stderrChunks.push(slice);
+        stderrBytes += slice.length;
       }
     });
 
@@ -153,6 +260,7 @@ function runProcess(
       if (finished) return;
       finished = true;
       clearTimeout(timer);
+      killProcessTree(child.pid, detached);
       resolve({
         stdout: '',
         stderr: err.message,
@@ -166,6 +274,8 @@ function runProcess(
       if (finished) return;
       finished = true;
       clearTimeout(timer);
+      // Ensure no orphan child process remains in the process group
+      killProcessTree(child.pid, detached);
       resolve({
         stdout: Buffer.concat(stdoutChunks).toString('utf8'),
         stderr: Buffer.concat(stderrChunks).toString('utf8'),
@@ -184,7 +294,31 @@ function runProcess(
   });
 }
 
-export async function runCodeOnTests(params: {
+function getCppCompileArgs(srcPath: string, binPath: string): string[] {
+  // Low-RAM g++ flags: avoid -pipe, use -O1 by default, and tighten GCC garbage collector
+  return [
+    CPP_OPT_FLAG,
+    '-std=c++17',
+    '--param=ggc-min-expand=10',
+    '--param=ggc-min-heapsize=16384',
+    srcPath,
+    '-o',
+    binPath,
+  ];
+}
+
+export function runCodeOnTests(params: {
+  language: 'python' | 'cpp';
+  code: string;
+  themisCode: string;
+  timeLimitMs: number;
+  maxScore: number;
+  tests: TestCaseRow[];
+}): Promise<JudgeResult> {
+  return enqueueJudgeTask(() => executeCodeOnTests(params));
+}
+
+async function executeCodeOnTests(params: {
   language: 'python' | 'cpp';
   code: string;
   themisCode: string;
@@ -221,10 +355,11 @@ export async function runCodeOnTests(params: {
 
       const compileRes = await runProcess(
         '/usr/bin/g++',
-        ['-O2', '-std=c++17', '-pipe', srcPath, '-o', binPath],
+        getCppCompileArgs(srcPath, binPath),
         workDir,
         '',
-        5500
+        CPP_COMPILE_TIMEOUT_MS,
+        { maxTimeoutMs: Math.max(CPP_COMPILE_TIMEOUT_MS, 12000) }
       );
 
       if (compileRes.timedOut || compileRes.exitCode !== 0) {
@@ -235,7 +370,11 @@ export async function runCodeOnTests(params: {
           passedTests: 0,
           totalTests: tests.length,
           maxTimeMs: 0,
-          compileError: (compileRes.stderr || 'Lỗi biên dịch C++ (Compile Error).').slice(0, 2000),
+          compileError: (
+            compileRes.timedOut
+              ? 'Quá thời gian biên dịch C++ (Compile Timeout).'
+              : compileRes.stderr || 'Lỗi biên dịch C++ (Compile Error).'
+          ).slice(0, 2000),
           details: [],
         };
       }
@@ -250,7 +389,8 @@ export async function runCodeOnTests(params: {
         ['-m', 'py_compile', srcPath],
         workDir,
         '',
-        3000
+        4000,
+        { maxTimeoutMs: 5000 }
       );
       if (syntaxCheck.exitCode !== 0) {
         return {
@@ -280,6 +420,7 @@ export async function runCodeOnTests(params: {
     const inpFileLower = safeJoinInside(workDir, `${safeCode.toLowerCase()}.inp`);
     const outFile = safeJoinInside(workDir, `${safeCode}.OUT`);
     const outFileLower = safeJoinInside(workDir, `${safeCode.toLowerCase()}.out`);
+    const memLimitMb = language === 'cpp' ? MEM_LIMIT_CPP_MB : MEM_LIMIT_PY_MB;
 
     for (let idx = 0; idx < tests.length; idx++) {
       const tc = tests[idx];
@@ -295,18 +436,25 @@ export async function runCodeOnTests(params: {
       if (fs.existsSync(outFileLower)) fs.unlinkSync(outFileLower);
 
       const effectiveLimit = language === 'python' ? Math.max(timeLimitMs, 1500) : timeLimitMs;
-      const execRes = await runProcess(runCmd, runArgs, workDir, tc.input_data, effectiveLimit + 150);
+      const execRes = await runProcess(
+        runCmd,
+        runArgs,
+        workDir,
+        tc.input_data,
+        effectiveLimit + 150,
+        { memLimitMb, maxTimeoutMs: 6000 }
+      );
 
       if (execRes.timeMs > maxTimeMs) maxTimeMs = execRes.timeMs;
 
       let actualOutput = execRes.stdout;
       if (fs.existsSync(outFile)) {
-        const fileOut = fs.readFileSync(outFile, 'utf8');
+        const fileOut = readFileCapped(outFile);
         if (fileOut.trim().length > 0 || actualOutput.trim().length === 0) {
           actualOutput = fileOut;
         }
       } else if (fs.existsSync(outFileLower)) {
-        const fileOut = fs.readFileSync(outFileLower, 'utf8');
+        const fileOut = readFileCapped(outFileLower);
         if (fileOut.trim().length > 0 || actualOutput.trim().length === 0) {
           actualOutput = fileOut;
         }
@@ -389,7 +537,17 @@ export async function runCodeOnTests(params: {
  * Executes a verified reference solution (C++ preferred, fallback Python)
  * over raw test inputs to generate 100% exact expected outputs for Themis tests.
  */
-export async function computeReferenceOutputs(params: {
+export function computeReferenceOutputs(params: {
+  language: 'cpp' | 'python';
+  code: string;
+  themisCode: string;
+  inputs: string[];
+  timeLimitMs?: number;
+}): Promise<{ outputs: Array<{ input: string; output: string; timeMs: number }>; error?: string }> {
+  return enqueueJudgeTask(() => executeReferenceOutputs(params));
+}
+
+async function executeReferenceOutputs(params: {
   language: 'cpp' | 'python';
   code: string;
   themisCode: string;
@@ -408,13 +566,17 @@ export async function computeReferenceOutputs(params: {
       fs.writeFileSync(srcPath, params.code, 'utf8');
       const compileRes = await runProcess(
         '/usr/bin/g++',
-        ['-O2', '-std=c++17', srcPath, '-o', binPath],
+        getCppCompileArgs(srcPath, binPath),
         workDir,
         '',
-        5500
+        CPP_COMPILE_TIMEOUT_MS,
+        { maxTimeoutMs: Math.max(CPP_COMPILE_TIMEOUT_MS, 12000) }
       );
-      if (compileRes.exitCode !== 0) {
-        return { outputs: [], error: `Lỗi biên dịch code mẫu C++: ${compileRes.stderr}` };
+      if (compileRes.timedOut || compileRes.exitCode !== 0) {
+        return {
+          outputs: [],
+          error: `Lỗi biên dịch code mẫu C++: ${compileRes.timedOut ? 'Compile Timeout' : compileRes.stderr}`,
+        };
       }
       runCmd = binPath;
       runArgs = [];
@@ -427,6 +589,7 @@ export async function computeReferenceOutputs(params: {
 
     const inpFile = safeJoinInside(workDir, `${safeCode}.INP`);
     const outFile = safeJoinInside(workDir, `${safeCode}.OUT`);
+    const memLimitMb = params.language === 'cpp' ? MEM_LIMIT_CPP_MB : MEM_LIMIT_PY_MB;
     const results: Array<{ input: string; output: string; timeMs: number }> = [];
 
     for (const input of params.inputs) {
@@ -438,7 +601,8 @@ export async function computeReferenceOutputs(params: {
         runArgs,
         workDir,
         input,
-        Math.max(params.timeLimitMs ?? 1500, 2000)
+        Math.max(params.timeLimitMs ?? 1500, 2000),
+        { memLimitMb, maxTimeoutMs: 6000 }
       );
 
       if (execRes.timedOut || execRes.exitCode !== 0) {
@@ -447,7 +611,7 @@ export async function computeReferenceOutputs(params: {
 
       let out = execRes.stdout;
       if (fs.existsSync(outFile)) {
-        const fileOut = fs.readFileSync(outFile, 'utf8');
+        const fileOut = readFileCapped(outFile);
         if (fileOut.trim().length > 0) out = fileOut;
       }
       const trimmed = out.trim();
